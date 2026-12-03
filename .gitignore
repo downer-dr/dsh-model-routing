@@ -1,0 +1,11 @@
+node_modules/
+.DS_Store
+Thumbs.db
+
+# 本地草稿与密钥，绝不进仓库
+*.key
+*.pem
+.env
+.env.*
+_crop/
+model-routing.json
