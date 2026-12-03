@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
   const STRINGS = {
     zh: {
       title: '模型分工',
-      lead: '为四类任务分别指定模型，并查看各家用量与余额。',
+      lead: '为五类任务分别指定模型，并查看各家用量与余额。',
       tasks: '任务分工',
       save: '保存',
       saving: '保存中…',
@@ -46,8 +46,10 @@ window.__ModuleLoader__.load({
       errorSeparator: '；',
       planningLabel: '规划与文案',
       planningHint: '长文论证、写说明稿、审改文字。',
-      codeImageLabel: '代码与出图',
-      codeImageHint: '生成代码和图片，只出内容，不改文件。',
+      codeLabel: '写代码',
+      codeHint: '写脚本、改配置、生成图表的代码。',
+      imageLabel: '出图',
+      imageHint: '生成或改写图片、封面、插图；不写代码。',
       reviewLabel: '看图审错',
       reviewHint: '检查图纸、界面和版面，指出问题。',
       executeLabel: '决策与执行',
@@ -55,7 +57,7 @@ window.__ModuleLoader__.load({
     },
     en: {
       title: 'Model routing',
-      lead: 'Pick a model for each of the four kinds of work, and check usage and balance.',
+      lead: 'Pick a model for each of the five kinds of work, and check usage and balance.',
       tasks: 'Model per task',
       save: 'Save',
       saving: 'Saving…',
@@ -87,8 +89,10 @@ window.__ModuleLoader__.load({
       errorSeparator: '; ',
       planningLabel: 'Planning and writing',
       planningHint: 'Long arguments, documentation, editing prose.',
-      codeImageLabel: 'Code and images',
-      codeImageHint: 'Generate code and images; produces content only, never edits files.',
+      codeLabel: 'Code',
+      codeHint: 'Scripts, configuration changes, chart-generating code.',
+      imageLabel: 'Images',
+      imageHint: 'Generate or edit images, covers and illustrations; no code.',
       reviewLabel: 'Review',
       reviewHint: 'Inspect drawings, interfaces and layouts, and name the problems.',
       executeLabel: 'Execution',
@@ -115,7 +119,8 @@ window.__ModuleLoader__.load({
   const base = '/dsh-model-routing'
   const routes = [
     { key: 'planning', label: t.planningLabel, hint: t.planningHint },
-    { key: 'code_image', label: t.codeImageLabel, hint: t.codeImageHint },
+    { key: 'code', label: t.codeLabel, hint: t.codeHint },
+    { key: 'image', label: t.imageLabel, hint: t.imageHint },
     { key: 'review', label: t.reviewLabel, hint: t.reviewHint },
     { key: 'execute', label: t.executeLabel, hint: t.executeHint },
   ]

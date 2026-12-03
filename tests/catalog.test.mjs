@@ -59,7 +59,7 @@ const s = res()
 await routes.get('/dsh-model-routing/state')(req('GET', '/dsh-model-routing/state'), s)
 assert.equal(s.box.status, 200)
 const st = JSON.parse(s.box.body)
-for (const key of ['planning', 'code_image', 'review', 'execute']) {
+for (const key of ['planning', 'code', 'image', 'review', 'execute']) {
   assert.ok(st.routing[key], `routing 缺少 ${key}`)
 }
 

@@ -8,11 +8,15 @@ const LEDGER_PATH = path.join(os.homedir(), '.dsh', 'storages', 'cost-meter', 'l
 const USAGE_PATH = path.join(os.homedir(), '.dsh', 'model-routing-usage.json')
 const PROFILES_ROOT = path.join(os.homedir(), '.dsh', 'profiles')
 
-const ROUTE_KEYS = ['planning', 'code_image', 'review', 'execute']
+const ROUTE_KEYS = ['planning', 'code', 'image', 'review', 'execute']
+
+// 旧版把「代码」和「出图」合成一类，读配置时展开，升级不掉值
+const LEGACY_ROUTES = { code_image: ['code', 'image'] }
 
 const DEFAULT_ROUTING = {
   planning: { provider: '', model: '' },
-  code_image: { provider: '', model: '' },
+  code: { provider: '', model: '' },
+  image: { provider: '', model: '' },
   review: { provider: '', model: '' },
   execute: { provider: '', model: '' },
 }

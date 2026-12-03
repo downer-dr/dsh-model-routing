@@ -1,8 +1,8 @@
 # 模型分工 / Model routing
 
-给四类工作各指定一个模型，并看用量和余额。模型列表不是写死的——它读你在 DSH 里已经配好的提供方。
+给五类工作各指定一个模型，并看用量和余额：规划与文案、写代码、出图、看图审错、决策与执行。模型列表不是写死的——它读你在 DSH 里已经配好的提供方。
 
-Assign a model to each of four kinds of work, and watch usage and balance. The model list is not hard-coded: it is read from the providers you already configured in DSH.
+Assign a model to each of five kinds of work, and watch usage and balance. The model list is not hard-coded: it is read from the providers you already configured in DSH.
 
 ## 它解决什么 / What it solves
 
