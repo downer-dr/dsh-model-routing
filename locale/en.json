@@ -1,0 +1,32 @@
+{
+  "meta": {
+    "title": "Model routing",
+    "description": "Assign a model to each kind of work — planning, code and images, review, execution — and check usage and balance. The model list is read from the providers you already configured in DSH.",
+    "detail": "docs/DETAIL.md"
+  },
+  "panel": {
+    "title": "Model routing",
+    "lead": "Pick a model for each of the four kinds of work, and check usage and balance.",
+    "workspaceLabel": "Workspace",
+    "workspaceDefault": "Default (all workspaces)",
+    "save": "Save",
+    "reset": "Restore defaults",
+    "saving": "Saving…",
+    "saved": "Saved",
+    "loading": "Loading…",
+    "dirty": "Unsaved changes",
+    "emptyCatalog": "No model provider is configured in DSH yet. Add one in Settings → Models, or fill it in by hand.",
+    "manualPlaceholder": "provider/model",
+    "manualAdd": "Add by hand",
+    "usageTitle": "Usage and balance",
+    "noRelayUsage": "No routed model used yet",
+    "localTitle": "This machine (deepseek), last 7 days",
+    "balanceNote": "Relay providers expose no balance API, so balances are typed in by hand; usage comes from the local call log.",
+    "routes": {
+      "planning": { "label": "Planning and writing", "hint": "Long arguments, documentation, editing prose." },
+      "code_image": { "label": "Code and images", "hint": "Generate code and pictures; produces content only, never edits files." },
+      "review": { "label": "Review", "hint": "Inspect drawings, interfaces and layouts, and name the problems." },
+      "execute": { "label": "Execution", "hint": "The only role that edits files, runs scripts and verifies the result." }
+    }
+  }
+}

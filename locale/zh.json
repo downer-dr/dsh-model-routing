@@ -1,0 +1,32 @@
+{
+  "meta": {
+    "title": "模型分工",
+    "description": "给规划、代码与出图、看图审错、决策执行四类工作各指定一个模型，并查看用量与余额。模型列表从你在 DSH 里已配置的提供方自动读取。",
+    "detail": "docs/DETAIL.md"
+  },
+  "panel": {
+    "title": "模型分工",
+    "lead": "为四类任务分别指定模型，并查看各家用量与余额。",
+    "workspaceLabel": "工作区",
+    "workspaceDefault": "默认（所有工作区）",
+    "save": "保存",
+    "reset": "恢复默认",
+    "saving": "保存中…",
+    "saved": "已保存",
+    "loading": "加载中…",
+    "dirty": "有未保存修改",
+    "emptyCatalog": "还没在 DSH 里配置模型提供方。请在设置 → 模型里添加，或手动填写。",
+    "manualPlaceholder": "provider/model",
+    "manualAdd": "手动添加",
+    "usageTitle": "用量与余额",
+    "noRelayUsage": "尚未使用分身模型",
+    "localTitle": "本机（deepseek）最近 7 天",
+    "balanceNote": "中转站不提供余额接口，余额由你手填；用量来自本机记录的调用日志。",
+    "routes": {
+      "planning": { "label": "规划与文案", "hint": "长文论证、写说明稿、审改文字。" },
+      "code_image": { "label": "代码与出图", "hint": "生成代码和图片，只出内容，不改文件。" },
+      "review": { "label": "看图审错", "hint": "检查图纸、界面和版面，指出问题。" },
+      "execute": { "label": "决策与执行", "hint": "唯一能改文件、运行脚本并做最终验证。" }
+    }
+  }
+}
