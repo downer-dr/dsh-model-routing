@@ -41,13 +41,13 @@
       ]
     }
   },
-  "author": "suner",
+  "author": "sunner-ds",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/suner/dsh-model-routing.git"
+    "url": "git+https://github.com/sunner-ds/SUN.git"
   },
-  "homepage": "https://github.com/suner/dsh-model-routing#readme",
+  "homepage": "https://github.com/sunner-ds/SUN#readme",
   "bugs": {
-    "url": "https://github.com/suner/dsh-model-routing/issues"
+    "url": "https://github.com/sunner-ds/SUN/issues"
   }
 }

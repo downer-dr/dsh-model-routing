@@ -16,7 +16,7 @@ dshmarket（市场应用）  只是读这份列表，明确不直接收条目
 
 | 项 | 现状 |
 |---|---|
-| 公开 GitHub 仓库 | ⬜ 待建（`suner/dsh-model-routing`） |
+| 公开 GitHub 仓库 | ⬜ 待建（`sunner-ds/SUN`） |
 | 仓库创建满 1 天 | ⬜ 建完要等到第二天 |
 | 提交数 ≥ 10 | ⬜ 待补（现在还没初始化仓库） |
 | `package.json` 声明 `dsh.bundle` | ✅ 已声明 |
@@ -37,7 +37,7 @@ git add .
 git commit -m "feat: model routing panel for DSH"
 # 再补到 10 个提交（CI 查提交数）：可以按功能拆分提交，
 # 例如 locale、docs、icon、client i18n、catalog 解析 各一个
-git remote add origin https://github.com/suner/dsh-model-routing.git
+git remote add origin https://github.com/sunner-ds/SUN.git
 git push -u origin main
 ```
 
@@ -60,7 +60,7 @@ pnpm publish --access public --no-git-checks --registry=https://registry.npmjs.o
 
 ### ④ 提 PR 到 awesome-dsh-plugin
 
-新增一个文件 `data/plugins/suner__dsh-model-routing.yml`，内容见本目录 `market-entry.yml`。
+新增一个文件 `data/plugins/sunner-ds__SUN.yml`，内容见本目录 `market-entry.yml`。
 一个 PR 只加一个文件。
 
 ### ⑤ 等收录
