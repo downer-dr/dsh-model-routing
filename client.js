@@ -21,6 +21,8 @@ window.__ModuleLoader__.load({
         defaultWorkspace: '默认（所有工作区）',
         currentWorkspace: '当前工作区',
         customWorkspace: '自定义路径',
+        workspaceDefault: '默认（所有工作区）',
+        workspaceCustom: '自定义路径…',
         workspacePath: '工作区路径',
         enterWorkspace: '请输入工作区路径。',
         viewingDefault: '当前：默认',
@@ -73,6 +75,8 @@ window.__ModuleLoader__.load({
         defaultWorkspace: 'Default (all workspaces)',
         currentWorkspace: 'Current workspace',
         customWorkspace: 'Custom path',
+        workspaceDefault: 'Default (all workspaces)',
+        workspaceCustom: 'Custom path…',
         workspacePath: 'Workspace path',
         enterWorkspace: 'Enter a workspace path.',
         viewingDefault: 'Current: Default',
@@ -155,6 +159,12 @@ window.__ModuleLoader__.load({
         color: 'inherit',
         fontSize: 12.5,
       },
+      workspaceControls: {
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        gap: '4px 10px',
+      },
       actions: { marginTop: 12, display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' },
       button: {
         padding: '6px 14px',
@@ -183,16 +193,32 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function readWorkspaceSelection(currentWorkspace) {
+    function readWorkspaceSelection() {
       try {
         const stored = JSON.parse(window.localStorage.getItem(WORKSPACE_KEY))
         const path = typeof stored?.path === 'string' ? stored.path : ''
-        if (stored?.mode === 'custom') return { mode: 'custom', path }
-        if (stored?.mode === 'current' && currentWorkspace) return { mode: 'current', path }
-        return { mode: 'default', path }
+        const customPath = typeof stored?.customPath === 'string' ? stored.customPath : ''
+        if (stored?.mode === 'known' && path.trim()) return { mode: 'known', path, customPath }
+        if (stored?.mode === 'custom') return { mode: 'custom', path: '', customPath: customPath || path }
+
+        // 旧版当前工作区由宿主全局变量决定，存储的 path 是手填历史。
+        return { mode: 'default', path: '', customPath: customPath || path }
       } catch {
-        return { mode: 'default', path: '' }
+        return { mode: 'default', path: '', customPath: '' }
       }
+    }
+
+    function readWorkspaces(data) {
+      if (data?.ok === false || !Array.isArray(data?.workspaces)) return []
+
+      const workspaces = new Map()
+      for (const item of data.workspaces) {
+        const path = item?.path
+        if (typeof path !== 'string' || !path.trim() || workspaces.has(path)) continue
+        const name = typeof item.name === 'string' && item.name.trim() ? item.name : path
+        workspaces.set(path, { path, name })
+      }
+      return Array.from(workspaces.values())
     }
 
     function scopedPath(path, workspace) {
@@ -266,12 +292,24 @@ window.__ModuleLoader__.load({
 
     function ModelRouting() {
       const t = STRINGS[getLanguage()]
-      const currentWorkspace = window.__DSH_WORKSPACE__ || window.__dshWorkspace || ''
-      const [selection, setSelection] = useState(() => readWorkspaceSelection(currentWorkspace))
+      const [selection, setSelection] = useState(readWorkspaceSelection)
+      const [workspaces, setWorkspaces] = useState([])
       const [catalog, setCatalog] = useState(null)
       const [catalogError, setCatalogError] = useState('')
+      const [stateResult, setStateResult] = useState(null)
       const [manualModels, setManualModels] = useState([])
       const [saving, setSaving] = useState(false)
+
+      const workspace = selection.mode === 'custom' ? selection.customPath.trim() : selection.path
+      const initialWorkspace = useRef(workspace)
+      const initialStateRequest = useRef(null)
+      const knownPaths = new Set(workspaces.map(({ path }) => path))
+      const showCustomPath = selection.mode === 'custom' ||
+        (selection.mode === 'known' && !knownPaths.has(selection.path))
+      const customPath = selection.mode === 'known' ? selection.path : selection.customPath
+
+      let customValue = 'custom'
+      while (knownPaths.has(customValue)) customValue += ':'
 
       useEffect(() => {
         try {
@@ -281,24 +319,53 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         const controller = new AbortController()
+        const options = { cache: 'no-store', signal: controller.signal }
+        const stateRequest = request(scopedPath('/state', initialWorkspace.current), options)
+        initialStateRequest.current = stateRequest
 
-        request('/catalog', { cache: 'no-store', signal: controller.signal })
-          .then((data) => {
-            if (!controller.signal.aborted) setCatalog(data.providers)
-          })
-          .catch((error) => {
-            if (controller.signal.aborted) return
+        Promise.allSettled([
+          request('/catalog', options),
+          stateRequest,
+          request('/workspaces', options),
+        ]).then(([catalogResult, , workspaceResult]) => {
+          if (controller.signal.aborted) return
+
+          if (catalogResult.status === 'fulfilled') {
+            const providers = catalogResult.value?.providers
+            setCatalog(Array.isArray(providers) ? providers : [])
+          } else {
             setCatalog([])
-            setCatalogError(errorMessage(error))
-          })
+            setCatalogError(errorMessage(catalogResult.reason))
+          }
+
+          // 工作区接口无可用结果时，选择器仍可使用手填路径。
+          setWorkspaces(workspaceResult.status === 'fulfilled'
+            ? readWorkspaces(workspaceResult.value)
+            : [])
+        })
 
         return () => controller.abort()
       }, [])
 
-      const mode = selection.mode === 'current' && !currentWorkspace ? 'default' : selection.mode
-      let workspace = ''
-      if (mode === 'current') workspace = currentWorkspace
-      if (mode === 'custom') workspace = selection.path.trim()
+      useEffect(() => {
+        const controller = new AbortController()
+        const options = { cache: 'no-store', signal: controller.signal }
+
+        // 首次使用并行加载中的请求，切换范围后读取对应的状态。
+        const stateRequest = initialStateRequest.current ?? request(scopedPath('/state', workspace), options)
+        initialStateRequest.current = null
+        setStateResult(null)
+
+        stateRequest
+          .then((data) => {
+            if (!controller.signal.aborted) setStateResult({ workspace, data })
+          })
+          .catch((error) => {
+            if (!controller.signal.aborted) setStateResult({ workspace, error: errorMessage(error) })
+          })
+
+        return () => controller.abort()
+      }, [workspace])
 
       function addManualModel(selection) {
         setManualModels((previous) => previous.some((model) => sameModel(model, selection))
@@ -306,46 +373,71 @@ window.__ModuleLoader__.load({
           : [...previous, selection])
       }
 
-      return h('div', { style: styles.wrap },
-        h('h2', { style: styles.title }, t.title),
-        h('div', { style: styles.muted }, t.lead),
-        h('div', { style: styles.section },
-          h('label', { style: styles.row },
+      function renderWorkspaceSelector(config) {
+        return h('div', { style: styles.section },
+          h('div', { style: styles.row },
             h('span', { style: styles.label }, t.workspace),
-            h('select', {
-              style: styles.field,
-              value: mode,
-              disabled: saving,
-              onChange: (event) => {
-                const nextMode = event.target.value
-                setSelection((previous) => ({ ...previous, mode: nextMode }))
+            h('div', { style: styles.workspaceControls },
+              h('select', {
+                style: styles.field,
+                'aria-label': t.workspace,
+                value: showCustomPath ? customValue : workspace,
+                disabled: saving,
+                onChange: (event) => {
+                  const value = event.target.value
+                  setSelection((previous) => {
+                    if (value === customValue) return { ...previous, mode: 'custom', path: '' }
+                    if (!value) return { ...previous, mode: 'default', path: '' }
+                    return { ...previous, mode: 'known', path: value }
+                  })
+                },
               },
-            },
-            h('option', { value: 'default' }, t.defaultWorkspace),
-            currentWorkspace ? h('option', { value: 'current' }, t.currentWorkspace) : null,
-            h('option', { value: 'custom' }, t.customWorkspace)),
+              h('option', { value: '' }, t.workspaceDefault),
+              ...workspaces.map(({ path, name }) =>
+                h('option', { key: path, value: path, title: path }, name),
+              ),
+              h('option', { value: customValue }, t.workspaceCustom)),
+              h('span', { style: { ...styles.muted, overflowWrap: 'anywhere' } },
+                workspace
+                  ? t.viewingWorkspace(config?.workspace || workspace, config?.overrides.length ?? 0)
+                  : t.viewingDefault,
+              ),
+            ),
           ),
-          mode === 'custom' ? h('label', { style: styles.row },
+          showCustomPath ? h('label', { style: styles.row },
             h('span', { style: styles.label }, t.workspacePath),
             h('input', {
               type: 'text',
               style: styles.field,
-              value: selection.path,
+              value: customPath,
               disabled: saving,
               onChange: (event) => {
                 const path = event.target.value
-                setSelection((previous) => ({ ...previous, path }))
+                setSelection({ mode: 'custom', path: '', customPath: path })
               },
             }),
           ) : null,
-        ),
-        mode === 'custom' && !workspace
-          ? h('div', { style: styles.muted, role: 'status' }, t.enterWorkspace)
+        )
+      }
+
+      const scopedState = stateResult?.workspace === workspace ? stateResult : null
+
+      return h('div', { style: styles.wrap },
+        h('h2', { style: styles.title }, t.title),
+        h('div', { style: styles.muted }, t.lead),
+        showCustomPath && !workspace
+          ? h(React.Fragment, null,
+            renderWorkspaceSelector(),
+            h('div', { style: styles.muted, role: 'status' }, t.enterWorkspace),
+          )
           : h(WorkspaceRouting, {
-            key: JSON.stringify([mode, workspace]),
+            key: workspace,
             workspace,
+            renderWorkspaceSelector,
             catalog,
             catalogError,
+            state: scopedState?.data,
+            stateError: scopedState?.error,
             manualModels,
             addManualModel,
             saving,
@@ -357,8 +449,11 @@ window.__ModuleLoader__.load({
 
     function WorkspaceRouting({
       workspace,
+      renderWorkspaceSelector,
       catalog,
       catalogError,
+      state,
+      stateError,
       manualModels,
       addManualModel,
       saving,
@@ -366,11 +461,9 @@ window.__ModuleLoader__.load({
       t,
     }) {
       const [config, setConfig] = useState(null)
-      const [state, setState] = useState(null)
       const [draft, setDraft] = useState(null)
       const [loading, setLoading] = useState(true)
       const [routingError, setRoutingError] = useState('')
-      const [stateError, setStateError] = useState('')
       const [saveError, setSaveError] = useState('')
       const [saved, setSaved] = useState(false)
       const [manualText, setManualText] = useState('')
@@ -393,14 +486,6 @@ window.__ModuleLoader__.load({
           })
           .finally(() => {
             if (!controller.signal.aborted) setLoading(false)
-          })
-
-        request(scopedPath('/state', workspace), options)
-          .then((data) => {
-            if (!controller.signal.aborted) setState(data)
-          })
-          .catch((error) => {
-            if (!controller.signal.aborted) setStateError(errorMessage(error))
           })
 
         return () => {
@@ -623,11 +708,7 @@ window.__ModuleLoader__.load({
       ].filter(([, message]) => message)
 
       return h(React.Fragment, null,
-        h('h3', { style: { ...styles.sectionTitle, marginTop: 10, overflowWrap: 'anywhere' } },
-          workspace
-            ? t.viewingWorkspace(config?.workspace || workspace, config?.overrides.length ?? 0)
-            : t.viewingDefault,
-        ),
+        renderWorkspaceSelector(config),
         hasWorkspaceOverride ? h('div', { style: styles.actions },
           h('span', { style: styles.muted }, t.workspaceOverride),
           h('button', {
@@ -748,4 +829,3 @@ window.__ModuleLoader__.load({
     }
   },
 })
-``

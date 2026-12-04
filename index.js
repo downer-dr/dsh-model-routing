@@ -1,4 +1,4 @@
-// 模型分工 · Host 侧：配置、用量、模型目录（从 DSH 配置里读 provider/model）
+// 模型分工 · Host 侧：配置、用量、模型目录和工作区列表
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -18,8 +18,10 @@ export const inject = ['tools']
 
 const CONFIG_PATH = path.join(os.homedir(), '.dsh', 'model-routing.json')
 const LEDGER_PATH = path.join(os.homedir(), '.dsh', 'storages', 'cost-meter', 'ledger.json')
+const WORKSPACES_PATH = path.join(os.homedir(), '.dsh', 'storages', 'workspace.json')
 const USAGE_PATH = path.join(os.homedir(), '.dsh', 'model-routing-usage.json')
 const PROFILES_ROOT = path.join(os.homedir(), '.dsh', 'profiles')
+const MAX_LEDGER_BYTES = 20 * 1024 * 1024
 
 const ROUTE_KEYS = ['planning', 'code', 'image', 'review', 'execute']
 
@@ -50,7 +52,7 @@ function readJson(file, fallback) {
   }
 }
 
-/* ---------- 模型目录：从 profile 的 cordis.patch.yml 里读取三处模型配置 ---------- */
+/* ---------- 模型目录 ---------- */
 
 function patchLines(text) {
   const lines = []
@@ -268,7 +270,61 @@ function listPatchFiles() {
   return out.sort((a, b) => b.mtime - a.mtime)
 }
 
-function readCatalog() {
+async function readLedger() {
+  try {
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0)
+    const file = await fs.promises.open(LEDGER_PATH, flags)
+    try {
+      const stat = await file.stat()
+      if (!stat.isFile() || stat.size > MAX_LEDGER_BYTES) return null
+
+      // 异步读取，额外探测一个字节，发现文件在读取期间增长时跳过本次快照
+      const buffer = Buffer.allocUnsafe(stat.size + 1)
+      let offset = 0
+      while (offset < buffer.length) {
+        const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset)
+        if (!bytesRead) break
+        offset += bytesRead
+      }
+      if (offset !== stat.size) return null
+
+      const ledger = JSON.parse(buffer.toString('utf8', 0, offset))
+      return isRecord(ledger) && isRecord(ledger.days) ? ledger : null
+    } finally {
+      await file.close()
+    }
+  } catch {
+    return null
+  }
+}
+
+function parseLedgerModels(ledger) {
+  const byId = new Map()
+  let count = 0
+  for (const day of Object.values(ledger?.days ?? {})) {
+    const pairs = day?.byProviderModel
+    if (!isRecord(pairs)) continue
+    for (const key of Object.keys(pairs)) {
+      const colon = key.indexOf(':')
+      if (colon < 1) continue
+      const id = key.slice(0, colon)
+      const model = key.slice(colon + 1)
+      if (!id.trim() || !model.trim()) continue
+
+      // 同一组合跨日只保留一份，统计账本中读到的唯一组合数
+      if (!byId.has(id)) byId.set(id, new Set())
+      const models = byId.get(id)
+      if (models.has(model)) continue
+      models.add(model)
+      count++
+    }
+  }
+
+  const providers = [...byId].map(([id, models]) => ({ id, displayName: '', models }))
+  return { providers, count }
+}
+
+function readProfileCatalog() {
   const files = listPatchFiles()
   const tried = []
   for (const item of files) {
@@ -296,6 +352,25 @@ function readCatalog() {
     if (ok) return { profile: item.profile, source: item.file, providers: merged, tried }
   }
   return { profile: '', source: '', providers: [], tried }
+}
+
+async function readCatalog(ledger) {
+  const catalog = readProfileCatalog()
+  if (ledger === undefined) ledger = await readLedger()
+
+  const { providers, count } = parseLedgerModels(ledger)
+  catalog.tried.push({
+    file: LEDGER_PATH,
+    ok: count > 0,
+    why: count ? '' : ledger ? '账本未读到模型' : '账本不可用，已跳过',
+    counts: { ledger: count },
+  })
+
+  if (count) {
+    catalog.providers = mergeProviders([...catalog.providers, ...providers])
+    if (!catalog.source) catalog.source = LEDGER_PATH
+  }
+  return catalog
 }
 
 /* ---------- 配置 ---------- */
@@ -357,6 +432,36 @@ function writeConfig(payload) {
 // 比较时忽略大小写和尾部分隔符，保留路径内部的反斜杠
 function workspaceKey(workspace) {
   return workspace.replace(/[\\/]+$/, '').toLowerCase()
+}
+
+async function readWorkspaces() {
+  try {
+    const text = await fs.promises.readFile(WORKSPACES_PATH, 'utf8')
+    const table = JSON.parse(text)?.tables?.workspaces
+    if (!isRecord(table)) return []
+
+    const workspaces = new Map()
+    for (const entry of Object.values(table)) {
+      const workspacePath = entry?.path
+      if (typeof workspacePath !== 'string' || !workspacePath.trim()) continue
+      const key = workspaceKey(workspacePath)
+      if (workspaces.has(key)) continue
+
+      // 同时识别两种分隔符，根路径没有末段时沿用原路径
+      const stripped = workspacePath.replace(/[\\/]+$/, '')
+      const name = /^[A-Za-z]:$/.test(stripped)
+        ? workspacePath
+        : stripped.split(/[\\/]/).pop() || workspacePath
+      workspaces.set(key, { path: workspacePath, name })
+    }
+
+    return [...workspaces.values()].sort((a, b) => {
+      if (a.path === b.path) return 0
+      return a.path < b.path ? -1 : 1
+    })
+  } catch {
+    return []
+  }
 }
 
 function resolveRouting(config, workspace = '') {
@@ -492,10 +597,8 @@ function readCalls() {
   return { byProvider, total, recent: list.slice(-12).reverse() }
 }
 
-function localUsage() {
-  const ledger = readJson(LEDGER_PATH, null)
-  if (!ledger || typeof ledger !== 'object') return { days: [], total: { input: 0, output: 0 } }
-  const days = ledger.days && typeof ledger.days === 'object' ? ledger.days : {}
+function localUsage(ledger) {
+  const days = ledger?.days ?? {}
   const rows = Object.keys(days)
     .sort()
     .slice(-7)
@@ -610,11 +713,22 @@ export function apply(ctx, config = {}) {
         handler: async (req, res) => {
           if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
           try {
-            const catalog = readCatalog()
+            const catalog = await readCatalog()
             return sendJson(res, 200, catalog)
           } catch (err) {
             return sendJson(res, 500, { error: String(err && err.message ? err.message : err) })
           }
+        },
+      }),
+    )
+
+    disposers.push(
+      webCtx.webServer.register({
+        kind: 'exact',
+        path: `${base}/workspaces`,
+        handler: async (req, res) => {
+          if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
+          return sendJson(res, 200, { ok: true, workspaces: await readWorkspaces() })
         },
       }),
     )
@@ -630,6 +744,8 @@ export function apply(ctx, config = {}) {
             const current = readConfig()
             const effective = resolveRouting(current, activeWorkspace)
             const hasWorkspaceOverride = effective.scope === 'workspace'
+            // 目录和本地用量共享同一次账本读取
+            const [ledger, workspaces] = await Promise.all([readLedger(), readWorkspaces()])
             return sendJson(res, 200, {
               ...effective,
               activeWorkspace,
@@ -637,9 +753,10 @@ export function apply(ctx, config = {}) {
               useDefault: !hasWorkspaceOverride,
               defaults: DEFAULT_ROUTING,
               savedWorkspaces: [...current.workspaces.keys()],
-              catalog: readCatalog(),
+              workspaces,
+              catalog: await readCatalog(ledger),
               relay: readCalls(),
-              local: localUsage(),
+              local: localUsage(ledger),
               configPath: CONFIG_PATH,
               usagePath: USAGE_PATH,
             })
@@ -743,4 +860,3 @@ export function apply(ctx, config = {}) {
 }
 
 export { readCatalog, parseProvidersFromPatch }
-``

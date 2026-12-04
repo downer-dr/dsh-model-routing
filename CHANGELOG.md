@@ -1,5 +1,13 @@
 # 更新记录
 
+## 1.4.0
+
+- 修：有些模型读不到（例如 deepseek-v4-pro）。除了 providers / allowedModels / agent-default-model，
+  现在还会从计费账本 cost-meter 的 byProviderModel 里补齐机器上真实用过的模型。
+- 新增：工作区下拉。Host 读 workspace.json 里的工作区列表，客户端直接列出可选；
+  取不到就退回手填，不会白屏。
+
+
 ## 1.3.0
 
 - 修：读不到 DSH 已配模型。现在同时读 providers / allowedModels / agent-default-model 三个来源，
