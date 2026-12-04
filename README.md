@@ -11,6 +11,39 @@ Assign a model to each of five kinds of work, and watch usage and balance. The m
 
 Work in one session is not one kind: planning needs a long context, image work needs a drawing model, review needs vision, and edits must be careful. The best model differs per job. This plugin turns that division into one editable config page, with usage in the same place.
 
+## 安装 / Install
+
+**方式一：npm（推荐，发布后可用）**
+
+```
+dsh plugin add dsh-model-routing
+```
+
+**方式二：从仓库装**
+
+```
+dsh plugin add https://github.com/Sunner-DS/SUN.git
+```
+
+或者用固定版本的压缩包（不依赖 git）：
+
+```
+https://codeload.github.com/Sunner-DS/SUN/tar.gz/<提交号>
+```
+
+**方式三：本地目录**
+
+DSH → 插件 → 添加插件，选这个目录即可；开发时用这个最快。
+
+---
+
+**English**: install with dsh plugin add dsh-model-routing (npm) or
+dsh plugin add https://github.com/Sunner-DS/SUN.git, or point Plugins → Add plugin
+at a local checkout.
+
+
+**注意**：装完要重启对应会话（或刷新页面）才能在侧栏看到「模型分工」。
+
 ## 用法 / Usage
 
 1. 安装本插件并在插件管理里启用；
