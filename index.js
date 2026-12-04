@@ -54,6 +54,27 @@ function readJson(file, fallback) {
 
 /* ---------- 模型目录 ---------- */
 
+let runtimeCatalog = new Map()
+
+async function refreshRuntimeCatalog(llm, signal) {
+  try {
+    const entries = await Promise.all(llm.listProviders().map(async ({ id, name }) => {
+      try {
+        const models = (await llm.listModels(id)).map((model) => model.id)
+        return [id, { displayName: name, models }]
+      } catch {
+        // 单个提供方的模型目录不可用，跳过本次结果
+        return null
+      }
+    }))
+
+    // 一次替换整份缓存，让已经开始的请求继续读取原快照
+    if (!signal.aborted) runtimeCatalog = new Map(entries.filter(Boolean))
+  } catch {
+    // 提供方列表不可用时沿用上一份缓存
+  }
+}
+
 function patchLines(text) {
   const lines = []
   for (const raw of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
@@ -229,7 +250,7 @@ function parseAgentDefaultModel(lines) {
   return []
 }
 
-function mergeProviders(entries) {
+function mergeProviders(entries, useFallbackName = true) {
   const byId = new Map()
   for (const { id, displayName, models } of entries) {
     if (!byId.has(id)) byId.set(id, { id, displayName: '', models: new Set() })
@@ -242,7 +263,7 @@ function mergeProviders(entries) {
     .filter((entry) => entry.models.size > 0)
     .map(({ id, displayName, models }) => ({
       id,
-      displayName: displayName || id,
+      displayName: displayName || (useFallbackName ? id : ''),
       models: [...models],
     }))
 }
@@ -346,7 +367,7 @@ function readProfileCatalog() {
     counts.allowedModels = allowed.length
     counts['agent-default-model'] = agentDefault.length
 
-    const merged = mergeProviders([...providers, ...allowed, ...agentDefault])
+    const merged = mergeProviders([...providers, ...allowed, ...agentDefault], false)
     const ok = merged.length > 0
     tried.push({ file: item.file, ok, why: ok ? '' : '三个来源均未读到模型', counts })
     if (ok) return { profile: item.profile, source: item.file, providers: merged, tried }
@@ -354,7 +375,7 @@ function readProfileCatalog() {
   return { profile: '', source: '', providers: [], tried }
 }
 
-async function readCatalog(ledger) {
+async function readCatalog(ledger, runtimeSnapshot = runtimeCatalog) {
   const catalog = readProfileCatalog()
   if (ledger === undefined) ledger = await readLedger()
 
@@ -366,10 +387,17 @@ async function readCatalog(ledger) {
     counts: { ledger: count },
   })
 
-  if (count) {
-    catalog.providers = mergeProviders([...catalog.providers, ...providers])
-    if (!catalog.source) catalog.source = LEDGER_PATH
+  if (count && !catalog.source) catalog.source = LEDGER_PATH
+
+  const runtimeProviders = []
+  for (const [id, { displayName, models }] of runtimeSnapshot) {
+    const file = `llm.listModels(${id})`
+    runtimeProviders.push({ id, displayName, models })
+    catalog.tried.push({ file, ok: true, why: '', counts: { models: models.length } })
+    if (models.length && !catalog.source) catalog.source = file
   }
+
+  catalog.providers = mergeProviders([...catalog.providers, ...providers, ...runtimeProviders])
   return catalog
 }
 
@@ -524,6 +552,27 @@ function clipPromptValue(value, limit) {
   return value.length > limit ? `${value.slice(0, limit - 1)}…` : value
 }
 
+function appendRuntimeModels(text) {
+  const prefix = '\n运行时目录中的部分模型：'
+  const models = new Set()
+  let remaining = 1000 - text.length - prefix.length
+  if (remaining <= 0) return text
+
+  // 提示段同步读取缓存，并在剩余长度内保留完整的模型标识
+  for (const [provider, entry] of runtimeCatalog) {
+    for (const model of entry.models) {
+      const label = `${toPromptLine(provider)}/${toPromptLine(model)}`
+      if (models.has(label)) continue
+      const length = label.length + (models.size ? 1 : 0)
+      if (length > remaining) continue
+      models.add(label)
+      remaining -= length
+    }
+  }
+
+  return models.size ? `${text}${prefix}${[...models].join('、')}` : text
+}
+
 function buildRoutingPrompt(assembleContext) {
   const workspace = contextWorkspace(assembleContext)
   const { routing, scope } = readCurrentRouting(workspace)
@@ -539,7 +588,7 @@ function buildRoutingPrompt(assembleContext) {
   }))
   const lines = rows.map(({ prefix, provider, model }) => `${prefix}${provider}/${model}`)
   const fullText = [header, ...lines, footer].join('\n')
-  if (fullText.length <= 1000) return fullText
+  if (fullText.length <= 1000) return appendRuntimeModels(fullText)
 
   const shortFooter = scope === 'workspace'
     ? `${footer}带省略号的条目用 routing_for 查询，并传入当前工作区路径。`
@@ -640,6 +689,31 @@ function queryWorkspace(req) {
 export function apply(ctx, config = {}) {
   const base = typeof config.basePath === 'string' && config.basePath ? config.basePath : '/dsh-model-routing'
   let refreshPrompt
+  let refreshRuntime
+
+  ctx.inject(['llm'], (llmCtx) => {
+    const llm = llmCtx.llm
+    if (!llm) return
+
+    const controller = new AbortController()
+    let pending
+    const refresh = () => {
+      // 并发请求复用正在进行的刷新
+      pending ??= refreshRuntimeCatalog(llm, controller.signal).finally(() => {
+        pending = undefined
+      })
+      return pending
+    }
+
+    refreshRuntime = refresh
+    void refresh()
+
+    return () => {
+      controller.abort()
+      refreshRuntime = undefined
+      runtimeCatalog = new Map()
+    }
+  })
 
   if (config.injectPrompt !== false) {
     ctx.inject(['systemPrompt'], (promptCtx) => {
@@ -713,7 +787,9 @@ export function apply(ctx, config = {}) {
         handler: async (req, res) => {
           if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
           try {
-            const catalog = await readCatalog()
+            const runtimeSnapshot = runtimeCatalog
+            void refreshRuntime?.()
+            const catalog = await readCatalog(undefined, runtimeSnapshot)
             return sendJson(res, 200, catalog)
           } catch (err) {
             return sendJson(res, 500, { error: String(err && err.message ? err.message : err) })
@@ -740,6 +816,8 @@ export function apply(ctx, config = {}) {
         handler: async (req, res) => {
           if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
           try {
+            const runtimeSnapshot = runtimeCatalog
+            void refreshRuntime?.()
             const activeWorkspace = queryWorkspace(req)
             const current = readConfig()
             const effective = resolveRouting(current, activeWorkspace)
@@ -754,7 +832,7 @@ export function apply(ctx, config = {}) {
               defaults: DEFAULT_ROUTING,
               savedWorkspaces: [...current.workspaces.keys()],
               workspaces,
-              catalog: await readCatalog(ledger),
+              catalog: await readCatalog(ledger, runtimeSnapshot),
               relay: readCalls(),
               local: localUsage(ledger),
               configPath: CONFIG_PATH,

@@ -1,5 +1,14 @@
 # 更新记录
 
+## 1.4.1
+
+- 修：仍然缺模型（如 deepseek-v4-pro）。新增第五个来源——运行时 llm 服务：
+  ctx.llm.listProviders() + ctx.llm.listModels(provider)，由 adapter 自己报的可发现模型列表。
+  缓存随每次 /catalog、/state 请求刷新；单个 provider 报错只跳过它。
+  tried 里每个 provider 一行，便于诊断。
+- 说明：这个版本的 llm 服务没有 models-updated 事件（只有 llm/stream），所以没有做事件订阅。
+
+
 ## 1.4.0
 
 - 修：有些模型读不到（例如 deepseek-v4-pro）。除了 providers / allowedModels / agent-default-model，
