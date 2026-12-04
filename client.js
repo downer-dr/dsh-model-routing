@@ -392,11 +392,11 @@ window.__ModuleLoader__.load({
                   })
                 },
               },
-              h('option', { value: '' }, t.workspaceDefault),
+              h('option', { value: '', style: optionStyle() }, t.workspaceDefault),
               ...workspaces.map(({ path, name }) =>
-                h('option', { key: path, value: path, title: path }, name),
+                h('option', { key: path, value: path, title: path, style: optionStyle() }, name),
               ),
-              h('option', { value: customValue }, t.workspaceCustom)),
+              h('option', { value: customValue, style: optionStyle() }, t.workspaceCustom)),
               h('span', { style: { ...styles.muted, overflowWrap: 'anywhere' } },
                 workspace
                   ? t.viewingWorkspace(config?.workspace || workspace, config?.overrides.length ?? 0)
@@ -617,7 +617,7 @@ window.__ModuleLoader__.load({
           const suffix = catalog !== null && !listedModels.has(model)
             ? t.missingModelSuffix(t.noLongerConfigured)
             : ''
-          return h('option', { key: value, value }, (model || provider) + suffix)
+          return h('option', { key: value, value, style: optionStyle() }, (model || provider) + suffix)
         })
         groupOptions.push(h('optgroup', { key: provider, label }, ...options))
       }
@@ -655,7 +655,7 @@ window.__ModuleLoader__.load({
               }))
             },
           },
-          h('option', { value: '' }, '—'),
+          h('option', { value: '', style: optionStyle() }, '—'),
           ...groupOptions),
         )
       }
