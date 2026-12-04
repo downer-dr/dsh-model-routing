@@ -1,5 +1,5 @@
 # awesome-dsh-plugin 的目录条目模板
-# 用法：把这个文件复制成 awesome-dsh-plugin 仓库里的 data/plugins/sunner-ds__SUN.yml
+# 用法：把这个文件复制成 awesome-dsh-plugin 仓库里的 data/plugins/downer-dr__SUN.yml
 # 一个 PR 只加这一个文件。
 
 name: dsh-model-routing
@@ -10,9 +10,9 @@ description:
   en: Assign a model to planning, code and images, review, and execution, then see usage and balance in one panel. The model list is read from the providers already configured in DSH.
   zh: 给规划与文案、写代码、出图、看图审错、决策执行五类工作各指定一个模型，并在同一面板看用量与余额；模型列表从你在 DSH 里已配置的提供方读取。
 category: ui
-repo: https://github.com/sunner-ds/SUN
+repo: https://github.com/downer-dr/dsh-model-routing
 npm: dsh-model-routing
-author: sunner-ds
+author: downer-dr
 license: MIT
 tags:
   - models

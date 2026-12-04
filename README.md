@@ -22,13 +22,13 @@ dsh plugin add dsh-model-routing
 **方式二：从仓库装**
 
 ```
-dsh plugin add https://github.com/Sunner-DS/SUN.git
+dsh plugin add https://github.com/downer-dr/dsh-model-routing.git
 ```
 
 或者用固定版本的压缩包（不依赖 git）：
 
 ```
-https://codeload.github.com/Sunner-DS/SUN/tar.gz/<提交号>
+https://codeload.github.com/downer-dr/dsh-model-routing/tar.gz/refs/heads/master
 ```
 
 **方式三：本地目录**
@@ -38,7 +38,7 @@ DSH → 插件 → 添加插件，选这个目录即可；开发时用这个最�
 ---
 
 **English**: install with dsh plugin add dsh-model-routing (npm) or
-dsh plugin add https://github.com/Sunner-DS/SUN.git, or point Plugins → Add plugin
+dsh plugin add https://github.com/downer-dr/dsh-model-routing.git, or point Plugins → Add plugin
 at a local checkout.
 
 

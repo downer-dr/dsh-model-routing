@@ -41,13 +41,13 @@
       ]
     }
   },
-  "author": "sunner-ds",
+  "author": "downer-dr",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sunner-ds/SUN.git"
+    "url": "git+https://github.com/downer-dr/dsh-model-routing.git"
   },
-  "homepage": "https://github.com/sunner-ds/SUN#readme",
+  "homepage": "https://github.com/downer-dr/dsh-model-routing#readme",
   "bugs": {
-    "url": "https://github.com/sunner-ds/SUN/issues"
+    "url": "https://github.com/downer-dr/dsh-model-routing/issues"
   }
 }
