@@ -4,45 +4,34 @@
 
 Assign a model to each of five kinds of work, and watch usage and balance. The model list is not hard-coded: it is read from the providers you already configured in DSH.
 
+## 安装 / Install
+
+`
+dsh plugin add dsh-model-routing
+`
+
+装不上的话，用仓库地址或压缩包：
+
+`
+dsh plugin add https://github.com/downer-dr/dsh-model-routing.git
+
+# 或者（不依赖 git）
+https://codeload.github.com/downer-dr/dsh-model-routing/tar.gz/refs/heads/master
+`
+
+本地开发直接指向目录：DSH → 插件 → 添加插件。
+
+**装完重启会话（或刷新页面），侧栏就有「模型分工」。**
+
+Install with dsh plugin add dsh-model-routing, or use the git URL / tarball above.
+Restart the session (or refresh) afterwards; **Model routing** then appears in the sidebar.
+
 ## 它解决什么 / What it solves
 
 一个会话里的事不是一类：写方案要长上下文、出图要能画、审图要能看图、改文件必须谨慎。这些活的最佳模型不是同一个。
-插件把"分工"变成一份可以随时改的配置，并把用量集中到一页上。
+插件把分工变成一份可以随时改的配置，并把用量集中到一页上。
 
 Work in one session is not one kind: planning needs a long context, image work needs a drawing model, review needs vision, and edits must be careful. The best model differs per job. This plugin turns that division into one editable config page, with usage in the same place.
-
-## 安装 / Install
-
-**方式一：npm（推荐，发布后可用）**
-
-```
-dsh plugin add dsh-model-routing
-```
-
-**方式二：从仓库装**
-
-```
-dsh plugin add https://github.com/downer-dr/dsh-model-routing.git
-```
-
-或者用固定版本的压缩包（不依赖 git）：
-
-```
-https://codeload.github.com/downer-dr/dsh-model-routing/tar.gz/refs/heads/master
-```
-
-**方式三：本地目录**
-
-DSH → 插件 → 添加插件，选这个目录即可；开发时用这个最快。
-
----
-
-**English**: install with dsh plugin add dsh-model-routing (npm) or
-dsh plugin add https://github.com/downer-dr/dsh-model-routing.git, or point Plugins → Add plugin
-at a local checkout.
-
-
-**注意**：装完要重启对应会话（或刷新页面）才能在侧栏看到「模型分工」。
 
 ## 用法 / Usage
 
