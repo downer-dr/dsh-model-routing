@@ -1,4 +1,19 @@
 # 更新记录
+
+## 1.2.0
+
+- 新增：分工表会写进系统提示（每次装配实时读取，改配置立即生效，可在 config 里用 injectPrompt: false 关掉）。
+- 新增：工具 routing_for(task)，任务分 planning / code / image / review / execute / list，
+  返回一行 JSON 告诉你该用哪个 provider/model；agent 拿它去开 subagent，而不是凭猜。
+- 修：上一版模型列表读不出来的问题（缩进写死 → 改为按 providers 实际缩进解析）。
+
+
+## 1.1.1
+
+- 修：模型列表在某些 profile 里读不出来（原来写死了 YAML 缩进，只认 llm-pi-ai 下第 6 个空格那一层）。
+  现在按 providers: 的实际缩进解析，并且同时支持 map 写法（id:）和 list 写法（- id: x）。
+- 新增：目录接口会带回 tried 字段（读了哪些文件、为什么没结果），读不到时能看出卡在哪。
+
 ## 1.1.0
 
 - 「代码与出图」拆成两类：**写代码**、**出图**

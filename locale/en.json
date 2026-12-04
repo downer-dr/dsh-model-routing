@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Model routing",
-    "description": "Assign a model to each kind of work — planning, code and images, review, execution — and check usage and balance. The model list is read from the providers you already configured in DSH.",
+    "description": "Assign a model to five kinds of work. The routing is injected into the system prompt and queryable through the routing_for tool, so agents actually follow it.",
     "detail": "docs/DETAIL.md"
   },
   "panel": {

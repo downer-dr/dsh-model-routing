@@ -33,6 +33,24 @@ Restart the session (or refresh) afterwards; **Model routing** then appears in t
 
 Work in one session is not one kind: planning needs a long context, image work needs a drawing model, review needs vision, and edits must be careful. The best model differs per job. This plugin turns that division into one editable config page, with usage in the same place.
 
+## 它不只是记着 / It acts, not just records
+
+配好之后，这份分工会被真正用起来，有两条路：
+
+1. **系统提示**：每次装配提示时实时读当前配置，把「哪类任务用哪个模型」写成一小段提示注入进去
+   （30 行以内）。改配置立即生效，不用重启；不想注入就设 `injectPrompt: false`。
+2. **工具 routing_for**：agent 遇到要分出去做的活（写代码、出图、审图）时先查一下
+   `routing_for {task: "code"}`，拿到 provider/model 再带去 `subagent`，而不是凭猜。
+
+```
+routing_for {task: "list"}    → 五类各是什么，一行 JSON
+routing_for {task: "code"}    → {"ok":1,"task":"code","provider":"...","model":"..."}
+routing_for {task: "nope"}    → {"ok":0,"error":"unknown_task"}
+```
+
+它仍然**不会**替 DSH 内核切换当前会话的模型——那需要改内核行为，插件做不到。
+能做到的是：让 agent 知道该派谁，并且有一条可查、可验证的路径。
+
 ## 用法 / Usage
 
 1. 安装本插件并在插件管理里启用；

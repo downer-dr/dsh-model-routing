@@ -2,6 +2,19 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { createRequire } from 'node:module'
+
+const req = createRequire(import.meta.url)
+let defineTool
+try {
+  const m = req('@deepseek-ai/dsh-tools')
+  if (typeof m.defineTool === 'function') defineTool = m.defineTool
+} catch {
+  // 兼容未安装工具定义模块的环境
+}
+if (!defineTool) defineTool = (x) => x
+
+export const inject = ['tools']
 
 const CONFIG_PATH = path.join(os.homedir(), '.dsh', 'model-routing.json')
 const LEDGER_PATH = path.join(os.homedir(), '.dsh', 'storages', 'cost-meter', 'ledger.json')
@@ -9,6 +22,14 @@ const USAGE_PATH = path.join(os.homedir(), '.dsh', 'model-routing-usage.json')
 const PROFILES_ROOT = path.join(os.homedir(), '.dsh', 'profiles')
 
 const ROUTE_KEYS = ['planning', 'code', 'image', 'review', 'execute']
+
+const ROUTE_LABELS = {
+  planning: '规划与文案',
+  code: '写代码',
+  image: '出图',
+  review: '看图审错',
+  execute: '决策与执行',
+}
 
 // 旧版把「代码」和「出图」合成一类，读配置时展开，升级不掉值
 const LEGACY_ROUTES = { code_image: ['code', 'image'] }
@@ -88,59 +109,85 @@ function listPatchFiles() {
   return out.sort((a, b) => b.mtime - a.mtime)
 }
 
-// 极简 YAML 片段解析：只认 llm-pi-ai 下的 providers → displayName / models[].id
+// 极简 YAML 片段解析：认 providers 下的两种写法
+//   写法 A（DSH 自己的 patch 用这种）：
+//     providers:
+//       uuapi-gpt:
+//         displayName: UUAPI GPT
+//         models:
+//           - id: gpt-6.2-sol
+//   写法 B（有些版本 / 手写配置用这种）：
+//     providers:
+//       - id: uuapi-gpt
+//         displayName: UUAPI GPT
+//         models:
+//           - gpt-6.2-sol
+// 缩进不写死：以 providers: 之后第一行的缩进为准。
 function parseProvidersFromPatch(text) {
   const lines = text.split(/\r?\n/)
   const providers = []
-  let inPiAi = false
-  let current = null
-  let inModels = false
-
   const indentOf = (line) => line.match(/^ */)[0].length
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    if (!line.trim() || line.trim().startsWith('#')) continue
+  let i = 0
+  while (i < lines.length) {
+    if (!/^\s*providers:\s*$/.test(lines[i])) {
+      i++
+      continue
+    }
 
-    if (/^\s*-\s*id:\s*llm-pi-ai\s*$/.test(line)) {
-      inPiAi = true
-      continue
-    }
-    // 只有顶格的 "- id:" 才是「下一个插件」；模型项是缩进的 "- id: 模型名"
-    if (inPiAi && /^- id:/.test(line)) {
-      inPiAi = false
-      current = null
-      inModels = false
-      continue
-    }
-    if (!inPiAi) continue
+    const providersIndent = indentOf(lines[i])
+    let childIndent = -1
+    let current = null
+    let inModels = false
+    let modelIndent = -1
+    i++
 
-    const providerMatch = line.match(/^(\s+)([A-Za-z0-9_.-]+):\s*$/)
-    if (providerMatch && indentOf(line) === 6) {
-      current = { id: providerMatch[2], displayName: providerMatch[2], models: [] }
-      providers.push(current)
-      inModels = false
-      continue
-    }
-    if (!current) continue
+    for (; i < lines.length; i++) {
+      const raw = lines[i]
+      if (!raw.trim() || raw.trim().startsWith('#')) continue
+      const indent = indentOf(raw)
 
-    const nameMatch = line.match(/^\s+displayName:\s*(.+?)\s*$/)
-    if (nameMatch) {
-      current.displayName = nameMatch[1].replace(/^['"]|['"]$/g, '')
-      continue
-    }
-    if (/^\s+models:\s*$/.test(line)) {
-      inModels = true
-      continue
-    }
-    if (inModels) {
-      const modelMatch = line.match(/^\s+-\s*id:\s*(.+?)\s*$/)
-      if (modelMatch) {
-        current.models.push(modelMatch[1].replace(/^['"]|['"]$/g, ''))
+      if (indent <= providersIndent) break
+      if (childIndent < 0) childIndent = indent
+      if (indent < childIndent) break
+
+      const listForm = raw.match(/^\s*-\s*id:\s*['"]?([A-Za-z0-9_.-]+)['"]?\s*$/)
+      const mapForm = indent === childIndent ? raw.match(/^\s*([A-Za-z0-9_.-]+):\s*$/) : null
+      if (listForm || mapForm) {
+        const id = (listForm ? listForm[1] : mapForm[1]).trim()
+        if (!providers.some((x) => x.id === id)) {
+          current = { id, displayName: id, models: [] }
+          providers.push(current)
+        } else {
+          current = providers.find((x) => x.id === id)
+        }
+        inModels = false
         continue
       }
-      if (/^\s+[A-Za-z]/.test(line) && !/^\s+-\s/.test(line) && indentOf(line) <= 8) {
-        inModels = false
+      if (!current) continue
+
+      const nameMatch = raw.match(/^\s*displayName:\s*(.+?)\s*$/)
+      if (nameMatch) {
+        current.displayName = nameMatch[1].replace(/^['"]|['"]$/g, '')
+        continue
+      }
+      if (/^\s*models:\s*$/.test(raw)) {
+        inModels = true
+        modelIndent = indent
+        continue
+      }
+      if (inModels) {
+        if (indent <= modelIndent) {
+          inModels = false
+          continue
+        }
+        const idForm = raw.match(/^\s*-\s*id:\s*['"]?([A-Za-z0-9_.:/ -]+?)['"]?\s*$/)
+        const plainForm = raw.match(/^\s*-\s*['"]?([A-Za-z0-9_.:/ -]+?)['"]?\s*$/)
+        const hit = idForm || plainForm
+        if (hit) {
+          const model = hit[1].trim()
+          if (model && !current.models.includes(model)) current.models.push(model)
+        }
       }
     }
   }
@@ -150,22 +197,28 @@ function parseProvidersFromPatch(text) {
 
 function readCatalog() {
   const files = listPatchFiles()
+  const tried = []
   for (const item of files) {
     let text = ''
     try {
       text = fs.readFileSync(item.file, 'utf8')
-    } catch {
+    } catch (err) {
+      tried.push({ file: item.file, ok: false, why: String(err && err.message) })
       continue
     }
-    if (!text.includes('llm-pi-ai') && !text.includes('allowedModels')) continue
+    if (!text.includes('llm-pi-ai') && !text.includes('allowedModels') && !text.includes('providers:')) {
+      tried.push({ file: item.file, ok: false, why: '没有 providers / allowedModels' })
+      continue
+    }
     const providers = parseProvidersFromPatch(text)
     const allowed = parseAllowedModels(text)
     const merged = mergeAllowedModels(providers, allowed)
+    tried.push({ file: item.file, ok: merged.length > 0, why: '' })
     if (merged.length > 0) {
-      return { profile: item.profile, source: item.file, providers: merged }
+      return { profile: item.profile, source: item.file, providers: merged, tried }
     }
   }
-  return { profile: '', source: '', providers: [] }
+  return { profile: '', source: '', providers: [], tried }
 }
 
 /* ---------- 配置 ---------- */
@@ -199,6 +252,72 @@ function readConfig() {
 function writeConfig(payload) {
   fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true })
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(payload, null, 2) + '\n', 'utf8')
+}
+
+/* ---------- 系统提示与工具 ---------- */
+
+// 两个 agent 接口共用默认路由，工具参数只接收任务类型。
+function readCurrentRouting() {
+  return readConfig().routing
+}
+
+function isConfigured(row) {
+  return Boolean(row && row.provider.trim() && row.model.trim())
+}
+
+function toPromptLine(value) {
+  return value.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').trim()
+}
+
+function clipPromptValue(value, limit) {
+  return value.length > limit ? `${value.slice(0, limit - 1)}…` : value
+}
+
+function buildRoutingPrompt() {
+  const routing = readCurrentRouting()
+  const keys = ROUTE_KEYS.filter((key) => isConfigured(routing[key]))
+  if (!keys.length) return ''
+
+  const header = '【模型分工】按任务选模型，不要一律用默认模型：'
+  const footer = '用 subagent 时把 provider/model 传进去；当前任务不属于这五类就用默认模型。'
+  const rows = keys.map((key) => ({
+    prefix: `- ${ROUTE_LABELS[key]} → `,
+    provider: toPromptLine(routing[key].provider),
+    model: toPromptLine(routing[key].model),
+  }))
+  const lines = rows.map(({ prefix, provider, model }) => `${prefix}${provider}/${model}`)
+  const fullText = [header, ...lines, footer].join('\n')
+  if (fullText.length <= 1000) return fullText
+
+  const shortFooter = `${footer}带省略号的条目用 routing_for 查询完整值。`
+  const fixedLength = header.length + shortFooter.length + rows.length + 1
+  const lineLimit = Math.floor((1000 - fixedLength) / rows.length)
+  const shortLines = rows.map(({ prefix, provider, model }) => {
+    const budget = lineLimit - prefix.length - 1
+    const providerLimit = Math.min(provider.length, Math.max(Math.floor(budget / 2), budget - model.length))
+    const modelLimit = budget - providerLimit
+    return `${prefix}${clipPromptValue(provider, providerLimit)}/${clipPromptValue(model, modelLimit)}`
+  })
+  return [header, ...shortLines, shortFooter].join('\n')
+}
+
+function routingResult(routing, task) {
+  if (!ROUTE_KEYS.includes(task)) return { ok: 0, error: 'unknown_task', task: task.slice(0, 120) }
+  const row = routing[task]
+  if (!isConfigured(row)) return { ok: 0, error: 'not_configured', task }
+  return { ok: 1, task, provider: row.provider, model: row.model }
+}
+
+function routingToolText(args) {
+  const task = typeof args?.task === 'string' ? args.task : ''
+  const routing = readCurrentRouting()
+  // 每类占一个数组项，整个列表仍序列化成单行 JSON。
+  const result = task === 'list'
+    ? { ok: 1, task, routes: ROUTE_KEYS.map((key) => routingResult(routing, key)) }
+    : routingResult(routing, task)
+  return JSON.stringify(result).replace(/[\u0085\u2028\u2029]/g, (char) => {
+    return `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+  })
 }
 
 /* ---------- 用量 ---------- */
@@ -262,6 +381,67 @@ function sendJson(res, status, payload) {
 
 export function apply(ctx, config = {}) {
   const base = typeof config.basePath === 'string' && config.basePath ? config.basePath : '/dsh-model-routing'
+  let refreshPrompt
+
+  if (config.injectPrompt !== false) {
+    ctx.inject(['systemPrompt'], (promptCtx) => {
+      const systemPrompt = promptCtx.systemPrompt
+      if (!systemPrompt) return
+
+      let disposeSection
+      const syncSection = () => {
+        const routing = readCurrentRouting()
+        const hasRoutes = ROUTE_KEYS.some((key) => isConfigured(routing[key]))
+
+        if (hasRoutes && !disposeSection) {
+          disposeSection = systemPrompt.section({
+            name: 'dsh-model-routing',
+            order: 60,
+            text: buildRoutingPrompt,
+          })
+        } else if (!hasRoutes && disposeSection) {
+          disposeSection()
+          disposeSection = undefined
+        }
+      }
+
+      // 保存后立即同步注册状态，也检测插件外部对配置文件的修改。
+      syncSection()
+      fs.watchFile(CONFIG_PATH, { persistent: false, interval: 250 }, syncSection)
+      refreshPrompt = syncSection
+
+      return () => {
+        refreshPrompt = undefined
+        fs.unwatchFile(CONFIG_PATH, syncSection)
+        if (disposeSection) disposeSection()
+      }
+    })
+  }
+
+  ctx.inject(['tools'], (toolsCtx) => {
+    if (!toolsCtx.tools) return
+
+    const dispose = toolsCtx.tools.register(defineTool({
+      name: 'routing_for',
+      description: '任务确实需要交给别的模型时（如写代码、出图、审图），先查该任务的路由，再把返回的 provider/model 传给 subagent。小事直接处理，避免过度分工。',
+      parameters: {
+        task: { type: 'string', description: '任务类型：planning | code | image | review | execute | list。list 查询全部五类。' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { text: { type: 'string', required: true } },
+        },
+        render: (_args, value) => [{ type: 'text', text: value.text }],
+      },
+      async execute(args) {
+        return { text: routingToolText(args) }
+      },
+    }))
+
+    if (typeof dispose === 'function') return dispose
+  })
 
   ctx.inject(['webServer'], (webCtx) => {
     const disposers = []
@@ -355,6 +535,13 @@ export function apply(ctx, config = {}) {
               next.default = { ...routing, balances }
             }
             writeConfig(next)
+            if (!workspace && refreshPrompt) {
+              try {
+                refreshPrompt()
+              } catch {
+                // 提示段同步失败时仍返回实际的保存结果
+              }
+            }
             return sendJson(res, 200, { ok: true, workspace, routing, balances })
           } catch (err) {
             return sendJson(res, 500, { error: String(err && err.message ? err.message : err) })
@@ -374,3 +561,6 @@ export function apply(ctx, config = {}) {
     }
   })
 }
+
+export { readCatalog, parseProvidersFromPatch }
+``

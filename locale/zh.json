@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "模型分工",
-    "description": "给规划、写代码、出图、看图审错、决策执行五类工作各指定一个模型，并查看用量与余额。模型列表从你在 DSH 里已配置的提供方自动读取。",
+    "description": "给五类工作各指定一个模型；这份分工会写进系统提示，并可用 routing_for 工具查询，让 agent 真的照着派活。",
     "detail": "docs/DETAIL.md"
   },
   "panel": {
