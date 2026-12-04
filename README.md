@@ -33,6 +33,19 @@ Restart the session (or refresh) afterwards; **Model routing** then appears in t
 
 Work in one session is not one kind: planning needs a long context, image work needs a drawing model, review needs vision, and edits must be careful. The best model differs per job. This plugin turns that division into one editable config page, with usage in the same place.
 
+## 按工作区分工 / Per-workspace routing
+
+同一个默认配置，不同工作区可以有各自的覆盖：
+
+- 页面顶部选「默认」→ 读写全局那套
+- 选「当前工作区」或手填路径 → 只读写这个工作区的覆盖，缺的落到默认
+- 有覆盖时会显示「覆盖 N 项」，可一键清除
+
+配置存在 ~/.dsh/model-routing.json 的 workspaces 字段里，键是工作区路径（比较时忽略大小写和结尾分隔符）。
+
+模型列表从三个地方读：providers、llowedModels、以及 gent-default-model——
+只要机器上配过默认模型，下拉框就不会是空的。
+
 ## 它不只是记着 / It acts, not just records
 
 配好之后，这份分工会被真正用起来，有两条路：

@@ -50,45 +50,204 @@ function readJson(file, fallback) {
   }
 }
 
-/* ---------- 模型目录：从 profile 的 cordis.patch.yml 里解析 llm-pi-ai 的 providers ---------- */
+/* ---------- 模型目录：从 profile 的 cordis.patch.yml 里读取三处模型配置 ---------- */
 
-// 内置提供方（不写在 patch 的 llm-pi-ai 里）从 allowedModels 里认出来
-function parseAllowedModels(text) {
-  const pairs = []
-  const lines = text.split(/\r?\n/)
-  let provider = ''
-  for (const line of lines) {
-    const pm = line.match(/^\s*-\s*provider:\s*['"]?([A-Za-z0-9_.-]+)['"]?\s*$/)
-    if (pm) {
-      provider = pm[1]
-      continue
-    }
-    const mm = line.match(/^\s*model:\s*['"]?([A-Za-z0-9_.-]+)['"]?\s*$/)
-    if (mm && provider) {
-      pairs.push({ provider, model: mm[1] })
-      provider = '' // 一个 provider 只跟一个 model，避免把后面的 model 误挂过来
-      continue
-    }
-    // 遇到其它顶层插件或非列表配置，清空待配对的 provider
-    if (/^- id:/.test(line)) provider = ''
+function patchLines(text) {
+  const lines = []
+  for (const raw of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const content = raw.trimStart()
+    if (!content || content.startsWith('#')) continue
+    lines.push({ indent: raw.length - content.length, text: content.trimEnd() })
   }
-  return pairs
+  return lines
 }
 
-function mergeAllowedModels(providers, allowed) {
-  const byId = new Map(providers.map((p) => [p.id, p]))
-  for (const { provider, model } of allowed) {
-    if (!byId.has(provider)) {
-      const created = { id: provider, displayName: provider, models: [] }
-      byId.set(provider, created)
-      providers.push(created)
+// 片段解析只处理目录需要的块式映射、列表和单行标量
+function yamlScalar(text) {
+  const value = text.trim()
+  if (value.startsWith('#')) return ''
+  const single = value.match(/^'((?:[^']|'')*)'(?:\s+#.*)?$/)
+  if (single) return single[1].replace(/''/g, "'")
+  const double = value.match(/^("(?:[^"\\]|\\.)*")(?:\s+#.*)?$/)
+  if (double) {
+    try {
+      return JSON.parse(double[1])
+    } catch {
+      return double[1].slice(1, -1)
     }
-    const entry = byId.get(provider)
-    if (!entry.models.includes(model)) entry.models.push(model)
+  }
+  return value.replace(/\s+#.*$/, '').trimEnd()
+}
+
+function yamlField(text) {
+  const match = text.match(/^('(?:[^']|'')*'|"(?:[^"\\]|\\.)*"|[^:]+?):(?:[ \t]+(.*))?$/)
+  if (!match) return null
+  return { key: yamlScalar(match[1]), value: yamlScalar(match[2] || '') }
+}
+
+function yamlListItem(text) {
+  return text.match(/^-(?:([ \t]+)(.*))?$/)
+}
+
+function yamlBlockEnd(lines, index, limit, allowIndentlessList = false) {
+  const indent = lines[index].indent
+  let end = index + 1
+  while (end < limit) {
+    const line = lines[end]
+    if (line.indent < indent) break
+    if (line.indent === indent && !(allowIndentlessList && yamlListItem(line.text))) break
+    end++
+  }
+  return end
+}
+
+function* yamlFields(lines) {
+  const indent = lines[0]?.indent
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i]
+    if (line.indent !== indent || yamlListItem(line.text)) {
+      i++
+      continue
+    }
+    const field = yamlField(line.text)
+    const end = yamlBlockEnd(lines, i, lines.length, field?.value === '')
+    if (field) yield { ...field, children: lines.slice(i + 1, end) }
+    i = end
+  }
+}
+
+function* yamlItems(lines) {
+  const indent = lines[0]?.indent
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i]
+    const item = line.indent === indent ? yamlListItem(line.text) : null
+    if (!item) {
+      i++
+      continue
+    }
+    const end = yamlBlockEnd(lines, i, lines.length)
+    const children = lines.slice(i + 1, end)
+    const content = item[2] || ''
+    if (content && !content.startsWith('#')) {
+      children.unshift({ indent: indent + 1 + item[1].length, text: content })
+    }
+    yield { content, children }
+    i = end
+  }
+}
+
+function* namedYamlBlocks(lines, name) {
+  for (let i = 0; i < lines.length; i++) {
+    const field = yamlField(lines[i].text)
+    if (field?.key !== name || field.value !== '') continue
+    const end = yamlBlockEnd(lines, i, lines.length, true)
+    yield lines.slice(i + 1, end)
+    i = end - 1
+  }
+}
+
+function readProviderFields(fields, mapId = '') {
+  let id = mapId
+  let displayName = ''
+  const models = []
+  for (const field of fields) {
+    if (field.key === 'id' && !id) id = field.value
+    if (field.key === 'displayName' && !displayName && field.value.trim()) {
+      displayName = field.value
+    }
+    if (field.key !== 'models' || field.value !== '') continue
+    for (const item of yamlItems(field.children)) {
+      const model = !item.content || yamlField(item.content)
+        ? [...yamlFields(item.children)].find((entry) => entry.key === 'id')?.value
+        : yamlScalar(item.content)
+      if (model?.trim()) models.push(model.trim())
+    }
+  }
+  return id.trim() ? { id: id.trim(), displayName, models } : null
+}
+
+// providers 支持以提供方 ID 为键的映射，也支持以 id 开头的列表
+function parseProviderEntries(lines) {
+  const providers = []
+  for (const block of namedYamlBlocks(lines, 'providers')) {
+    if (!block.length) continue
+    if (yamlListItem(block[0].text)) {
+      for (const item of yamlItems(block)) {
+        const provider = readProviderFields(yamlFields(item.children))
+        if (provider) providers.push(provider)
+      }
+    } else {
+      for (const entry of yamlFields(block)) {
+        if (entry.value !== '') continue
+        const provider = readProviderFields(yamlFields(entry.children), entry.key)
+        if (provider) providers.push(provider)
+      }
+    }
   }
   return providers
 }
 
+function readModelPair(fields) {
+  let provider = ''
+  let model = ''
+  for (const field of fields) {
+    if (field.key === 'provider') provider = field.value.trim()
+    if (field.key === 'model') model = field.value.trim()
+  }
+  return provider && model ? { id: provider, displayName: '', models: [model] } : null
+}
+
+// 内置提供方也会出现在子代理的 allowedModels 里
+function parseAllowedModels(lines) {
+  const providers = []
+  for (const block of namedYamlBlocks(lines, 'allowedModels')) {
+    for (const item of yamlItems(block)) {
+      const provider = readModelPair(yamlFields(item.children))
+      if (provider) providers.push(provider)
+    }
+  }
+  return providers
+}
+
+function parseAgentDefaultModel(lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const item = yamlListItem(lines[i].text)
+    const field = item?.[2] ? yamlField(item[2]) : null
+    if (field?.key !== 'id' || field.value !== 'agent-default-model') continue
+
+    const end = yamlBlockEnd(lines, i, lines.length)
+    const fields = yamlFields(lines.slice(i + 1, end))
+    for (const entry of fields) {
+      if (entry.key !== 'config' || entry.value !== '') continue
+      const provider = readModelPair(yamlFields(entry.children))
+      if (provider) return [provider]
+    }
+    i = end - 1
+  }
+  return []
+}
+
+function mergeProviders(entries) {
+  const byId = new Map()
+  for (const { id, displayName, models } of entries) {
+    if (!byId.has(id)) byId.set(id, { id, displayName: '', models: new Set() })
+    const entry = byId.get(id)
+    if (!entry.displayName && displayName.trim()) entry.displayName = displayName
+    for (const model of models) entry.models.add(model)
+  }
+
+  return [...byId.values()]
+    .filter((entry) => entry.models.size > 0)
+    .map(({ id, displayName, models }) => ({
+      id,
+      displayName: displayName || id,
+      models: [...models],
+    }))
+}
+
+function parseProvidersFromPatch(text) {
+  return mergeProviders(parseProviderEntries(patchLines(text)))
+}
 
 function listPatchFiles() {
   const out = []
@@ -109,144 +268,85 @@ function listPatchFiles() {
   return out.sort((a, b) => b.mtime - a.mtime)
 }
 
-// 极简 YAML 片段解析：认 providers 下的两种写法
-//   写法 A（DSH 自己的 patch 用这种）：
-//     providers:
-//       uuapi-gpt:
-//         displayName: UUAPI GPT
-//         models:
-//           - id: gpt-6.2-sol
-//   写法 B（有些版本 / 手写配置用这种）：
-//     providers:
-//       - id: uuapi-gpt
-//         displayName: UUAPI GPT
-//         models:
-//           - gpt-6.2-sol
-// 缩进不写死：以 providers: 之后第一行的缩进为准。
-function parseProvidersFromPatch(text) {
-  const lines = text.split(/\r?\n/)
-  const providers = []
-  const indentOf = (line) => line.match(/^ */)[0].length
-
-  let i = 0
-  while (i < lines.length) {
-    if (!/^\s*providers:\s*$/.test(lines[i])) {
-      i++
-      continue
-    }
-
-    const providersIndent = indentOf(lines[i])
-    let childIndent = -1
-    let current = null
-    let inModels = false
-    let modelIndent = -1
-    i++
-
-    for (; i < lines.length; i++) {
-      const raw = lines[i]
-      if (!raw.trim() || raw.trim().startsWith('#')) continue
-      const indent = indentOf(raw)
-
-      if (indent <= providersIndent) break
-      if (childIndent < 0) childIndent = indent
-      if (indent < childIndent) break
-
-      const listForm = raw.match(/^\s*-\s*id:\s*['"]?([A-Za-z0-9_.-]+)['"]?\s*$/)
-      const mapForm = indent === childIndent ? raw.match(/^\s*([A-Za-z0-9_.-]+):\s*$/) : null
-      if (listForm || mapForm) {
-        const id = (listForm ? listForm[1] : mapForm[1]).trim()
-        if (!providers.some((x) => x.id === id)) {
-          current = { id, displayName: id, models: [] }
-          providers.push(current)
-        } else {
-          current = providers.find((x) => x.id === id)
-        }
-        inModels = false
-        continue
-      }
-      if (!current) continue
-
-      const nameMatch = raw.match(/^\s*displayName:\s*(.+?)\s*$/)
-      if (nameMatch) {
-        current.displayName = nameMatch[1].replace(/^['"]|['"]$/g, '')
-        continue
-      }
-      if (/^\s*models:\s*$/.test(raw)) {
-        inModels = true
-        modelIndent = indent
-        continue
-      }
-      if (inModels) {
-        if (indent <= modelIndent) {
-          inModels = false
-          continue
-        }
-        const idForm = raw.match(/^\s*-\s*id:\s*['"]?([A-Za-z0-9_.:/ -]+?)['"]?\s*$/)
-        const plainForm = raw.match(/^\s*-\s*['"]?([A-Za-z0-9_.:/ -]+?)['"]?\s*$/)
-        const hit = idForm || plainForm
-        if (hit) {
-          const model = hit[1].trim()
-          if (model && !current.models.includes(model)) current.models.push(model)
-        }
-      }
-    }
-  }
-
-  return providers.filter((p) => p.models.length > 0)
-}
-
 function readCatalog() {
   const files = listPatchFiles()
   const tried = []
   for (const item of files) {
-    let text = ''
+    // 按来源统计合并去重前读到的模型条数
+    const counts = { providers: 0, allowedModels: 0, 'agent-default-model': 0 }
+    let text
     try {
       text = fs.readFileSync(item.file, 'utf8')
     } catch (err) {
-      tried.push({ file: item.file, ok: false, why: String(err && err.message) })
+      tried.push({ file: item.file, ok: false, why: String(err && err.message), counts })
       continue
     }
-    if (!text.includes('llm-pi-ai') && !text.includes('allowedModels') && !text.includes('providers:')) {
-      tried.push({ file: item.file, ok: false, why: '没有 providers / allowedModels' })
-      continue
-    }
-    const providers = parseProvidersFromPatch(text)
-    const allowed = parseAllowedModels(text)
-    const merged = mergeAllowedModels(providers, allowed)
-    tried.push({ file: item.file, ok: merged.length > 0, why: '' })
-    if (merged.length > 0) {
-      return { profile: item.profile, source: item.file, providers: merged, tried }
-    }
+
+    const lines = patchLines(text)
+    const providers = parseProviderEntries(lines)
+    const allowed = parseAllowedModels(lines)
+    const agentDefault = parseAgentDefaultModel(lines)
+    counts.providers = providers.reduce((sum, entry) => sum + entry.models.length, 0)
+    counts.allowedModels = allowed.length
+    counts['agent-default-model'] = agentDefault.length
+
+    const merged = mergeProviders([...providers, ...allowed, ...agentDefault])
+    const ok = merged.length > 0
+    tried.push({ file: item.file, ok, why: ok ? '' : '三个来源均未读到模型', counts })
+    if (ok) return { profile: item.profile, source: item.file, providers: merged, tried }
   }
   return { profile: '', source: '', providers: [], tried }
 }
 
 /* ---------- 配置 ---------- */
 
-function normalizeRouting(raw) {
+function isRecord(value) {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function isRoute(row) {
+  return Boolean(row && typeof row.provider === 'string' && typeof row.model === 'string')
+}
+
+function readRouteOverrides(raw) {
   const routing = {}
   for (const key of ROUTE_KEYS) {
-    const row = raw && raw[key]
-    routing[key] =
-      row && typeof row.provider === 'string' && typeof row.model === 'string'
-        ? { provider: row.provider, model: row.model }
-        : { ...DEFAULT_ROUTING[key] }
+    const row = raw?.[key]
+    if (isRoute(row)) routing[key] = { provider: row.provider, model: row.model }
+  }
+  for (const [legacyKey, keys] of Object.entries(LEGACY_ROUTES)) {
+    const row = raw?.[legacyKey]
+    if (!isRoute(row)) continue
+    for (const key of keys) {
+      if (!routing[key]) routing[key] = { provider: row.provider, model: row.model }
+    }
   }
   return routing
 }
 
-function readConfig() {
-  const raw = readJson(CONFIG_PATH, null) || {}
-  const isV2 = raw && raw.version === 2
-  const defaultEntry = isV2 ? raw.default || {} : raw
-  const balances = (isV2 ? defaultEntry.balances : raw.balances) || {}
-  const workspaces = {}
-  if (isV2 && raw.workspaces && typeof raw.workspaces === 'object') {
+function normalizeRouting(raw) {
+  const overrides = readRouteOverrides(raw)
+  return Object.fromEntries(ROUTE_KEYS.map((key) => [key, overrides[key] || { ...DEFAULT_ROUTING[key] }]))
+}
+
+function readConfig(raw = readJson(CONFIG_PATH, {})) {
+  const isV2 = raw?.version === 2
+  const defaultEntry = isV2 ? raw.default : raw
+  const workspaces = new Map()
+  if (isV2 && isRecord(raw.workspaces)) {
     for (const [key, entry] of Object.entries(raw.workspaces)) {
-      workspaces[key] = normalizeRouting(entry)
+      if (!isRecord(entry)) continue
+      workspaces.set(key, {
+        routing: readRouteOverrides(entry),
+        balances: isRecord(entry.balances) ? entry.balances : {},
+      })
     }
   }
-  return { routing: normalizeRouting(defaultEntry), balances, workspaces }
+  return {
+    routing: normalizeRouting(defaultEntry),
+    balances: isRecord(defaultEntry?.balances) ? defaultEntry.balances : {},
+    workspaces,
+  }
 }
 
 function writeConfig(payload) {
@@ -254,11 +354,57 @@ function writeConfig(payload) {
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(payload, null, 2) + '\n', 'utf8')
 }
 
+// 比较时忽略大小写和尾部分隔符，保留路径内部的反斜杠
+function workspaceKey(workspace) {
+  return workspace.replace(/[\\/]+$/, '').toLowerCase()
+}
+
+function resolveRouting(config, workspace = '') {
+  let entry
+  if (workspace) {
+    entry = config.workspaces.get(workspace)
+    if (!entry) {
+      const key = workspaceKey(workspace)
+      for (const [savedWorkspace, candidate] of config.workspaces) {
+        if (workspaceKey(savedWorkspace) === key) entry = candidate
+      }
+    }
+  }
+  return {
+    workspace,
+    scope: entry ? 'workspace' : 'default',
+    overrides: entry ? ROUTE_KEYS.filter((key) => Object.hasOwn(entry.routing, key)) : [],
+    routing: { ...config.routing, ...entry?.routing },
+    balances: { ...config.balances, ...entry?.balances },
+  }
+}
+
+function readCurrentRouting(workspace = '') {
+  return resolveRouting(readConfig(), workspace)
+}
+
 /* ---------- 系统提示与工具 ---------- */
 
-// 两个 agent 接口共用默认路由，工具参数只接收任务类型。
-function readCurrentRouting() {
-  return readConfig().routing
+function contextWorkspace(assembleContext) {
+  const session = assembleContext?.session
+  const candidates = [
+    assembleContext?.workspace,
+    assembleContext?.cwd,
+    assembleContext?.workspacePath,
+    session?.workspace,
+    session?.cwd,
+    session?.workspacePath,
+  ]
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate) return candidate
+    for (const key of ['path', 'cwd', 'root', 'rootPath', 'directory']) {
+      if (typeof candidate?.[key] === 'string' && candidate[key]) return candidate[key]
+    }
+  }
+  // session 字符串也可能是会话 ID，仅识别有明确路径前缀的值
+  return typeof session === 'string' && /^(?:[\\/]|[A-Za-z]:[\\/]|\.\.?[\\/])/.test(session)
+    ? session
+    : ''
 }
 
 function isConfigured(row) {
@@ -273,8 +419,9 @@ function clipPromptValue(value, limit) {
   return value.length > limit ? `${value.slice(0, limit - 1)}…` : value
 }
 
-function buildRoutingPrompt() {
-  const routing = readCurrentRouting()
+function buildRoutingPrompt(assembleContext) {
+  const workspace = contextWorkspace(assembleContext)
+  const { routing, scope } = readCurrentRouting(workspace)
   const keys = ROUTE_KEYS.filter((key) => isConfigured(routing[key]))
   if (!keys.length) return ''
 
@@ -289,7 +436,9 @@ function buildRoutingPrompt() {
   const fullText = [header, ...lines, footer].join('\n')
   if (fullText.length <= 1000) return fullText
 
-  const shortFooter = `${footer}带省略号的条目用 routing_for 查询完整值。`
+  const shortFooter = scope === 'workspace'
+    ? `${footer}带省略号的条目用 routing_for 查询，并传入当前工作区路径。`
+    : `${footer}带省略号的条目用 routing_for 查询完整值。`
   const fixedLength = header.length + shortFooter.length + rows.length + 1
   const lineLimit = Math.floor((1000 - fixedLength) / rows.length)
   const shortLines = rows.map(({ prefix, provider, model }) => {
@@ -310,12 +459,13 @@ function routingResult(routing, task) {
 
 function routingToolText(args) {
   const task = typeof args?.task === 'string' ? args.task : ''
-  const routing = readCurrentRouting()
-  // 每类占一个数组项，整个列表仍序列化成单行 JSON。
+  const workspace = typeof args?.workspace === 'string' ? args.workspace : ''
+  const { routing, scope } = readCurrentRouting(workspace)
+  // 每类占一个数组项，整个列表仍序列化成单行 JSON
   const result = task === 'list'
     ? { ok: 1, task, routes: ROUTE_KEYS.map((key) => routingResult(routing, key)) }
     : routingResult(routing, task)
-  return JSON.stringify(result).replace(/[\u0085\u2028\u2029]/g, (char) => {
+  return JSON.stringify({ ...result, scope }).replace(/[\u0085\u2028\u2029]/g, (char) => {
     return `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
   })
 }
@@ -325,11 +475,11 @@ function routingToolText(args) {
 function readCalls() {
   const data = readJson(USAGE_PATH, { calls: [] })
   const list = Array.isArray(data && data.calls) ? data.calls : []
-  const byProvider = {}
+  const byProvider = Object.create(null)
   let total = { input: 0, output: 0, calls: 0 }
   for (const c of list) {
     const key = String(c.provider || 'unknown')
-    if (!byProvider[key]) byProvider[key] = { input: 0, output: 0, calls: 0, models: {} }
+    if (!byProvider[key]) byProvider[key] = { input: 0, output: 0, calls: 0, models: Object.create(null) }
     const inTok = Number(c.input) || 0
     const outTok = Number(c.output) || 0
     byProvider[key].input += inTok
@@ -379,6 +529,11 @@ function sendJson(res, status, payload) {
   res.end(JSON.stringify(payload))
 }
 
+function queryWorkspace(req) {
+  const url = new URL(req.url || '/', 'http://localhost')
+  return url.searchParams.get('workspace') ?? ''
+}
+
 export function apply(ctx, config = {}) {
   const base = typeof config.basePath === 'string' && config.basePath ? config.basePath : '/dsh-model-routing'
   let refreshPrompt
@@ -390,8 +545,9 @@ export function apply(ctx, config = {}) {
 
       let disposeSection
       const syncSection = () => {
-        const routing = readCurrentRouting()
+        const { routing, workspaces } = readConfig()
         const hasRoutes = ROUTE_KEYS.some((key) => isConfigured(routing[key]))
+          || [...workspaces.values()].some((entry) => Object.values(entry.routing).some(isConfigured))
 
         if (hasRoutes && !disposeSection) {
           disposeSection = systemPrompt.section({
@@ -405,7 +561,7 @@ export function apply(ctx, config = {}) {
         }
       }
 
-      // 保存后立即同步注册状态，也检测插件外部对配置文件的修改。
+      // 保存后立即同步注册状态，也检测插件外部对配置文件的修改
       syncSection()
       fs.watchFile(CONFIG_PATH, { persistent: false, interval: 250 }, syncSection)
       refreshPrompt = syncSection
@@ -426,6 +582,7 @@ export function apply(ctx, config = {}) {
       description: '任务确实需要交给别的模型时（如写代码、出图、审图），先查该任务的路由，再把返回的 provider/model 传给 subagent。小事直接处理，避免过度分工。',
       parameters: {
         task: { type: 'string', description: '任务类型：planning | code | image | review | execute | list。list 查询全部五类。' },
+        workspace: { type: 'string', required: false, description: '工作区路径，可省略。省略时查询默认分工。' },
       },
       output: {
         schema: {
@@ -469,18 +626,17 @@ export function apply(ctx, config = {}) {
         handler: async (req, res) => {
           if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
           try {
-            const url = new URL(req.url || '/', 'http://localhost')
-            const workspace = url.searchParams.get('workspace') || ''
-            const { routing, balances, workspaces } = readConfig()
-            const entry = workspace && workspaces[workspace] ? workspaces[workspace] : routing
-            const effectiveBalances = workspace && workspaces[workspace] ? (readJson(CONFIG_PATH, {}) || {}).workspaces?.[workspace]?.balances || {} : balances
+            const activeWorkspace = queryWorkspace(req)
+            const current = readConfig()
+            const effective = resolveRouting(current, activeWorkspace)
+            const hasWorkspaceOverride = effective.scope === 'workspace'
             return sendJson(res, 200, {
-              workspace,
-              useDefault: !(workspace && workspaces[workspace]),
-              routing: entry,
+              ...effective,
+              activeWorkspace,
+              hasWorkspaceOverride,
+              useDefault: !hasWorkspaceOverride,
               defaults: DEFAULT_ROUTING,
-              balances: effectiveBalances,
-              savedWorkspaces: Object.keys(workspaces),
+              savedWorkspaces: [...current.workspaces.keys()],
               catalog: readCatalog(),
               relay: readCalls(),
               local: localUsage(),
@@ -499,35 +655,58 @@ export function apply(ctx, config = {}) {
         kind: 'exact',
         path: `${base}/routing`,
         handler: async (req, res) => {
-          if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' })
+          if (req.method !== 'GET' && req.method !== 'POST') {
+            return sendJson(res, 405, { error: 'method not allowed' })
+          }
           try {
-            const body = await readBody(req)
-            if (!body || typeof body !== 'object') return sendJson(res, 400, { error: 'invalid body' })
-            const raw = readJson(CONFIG_PATH, {}) || {}
-            const isV2 = raw && raw.version === 2
-            const routing = {}
-            for (const key of ROUTE_KEYS) {
-              const row = body.routing && body.routing[key]
-              if (!row || typeof row.provider !== 'string' || typeof row.model !== 'string') {
-                return sendJson(res, 400, { error: `missing route: ${key}` })
-              }
-              routing[key] = { provider: row.provider.slice(0, 120), model: row.model.slice(0, 120) }
-            }
-            const balances = {}
-            if (body.balances && typeof body.balances === 'object') {
-              for (const [k, v] of Object.entries(body.balances)) {
-                const num = Number(v)
-                if (Number.isFinite(num)) balances[k] = num
-              }
-            } else {
-              Object.assign(balances, (isV2 ? raw.default || {} : raw).balances || {})
+            if (req.method === 'GET') {
+              return sendJson(res, 200, readCurrentRouting(queryWorkspace(req)))
             }
 
-            const workspace = typeof body.workspace === 'string' ? body.workspace.slice(0, 400) : ''
-            const next = isV2 ? raw : { version: 2, default: { ...normalizeRouting(raw), balances: raw.balances || {} }, workspaces: {} }
-            next.version = 2
-            next.workspaces = next.workspaces && typeof next.workspaces === 'object' ? next.workspaces : {}
-            if (!next.default) next.default = { ...DEFAULT_ROUTING, balances: {} }
+            const body = await readBody(req)
+            if (!isRecord(body)) return sendJson(res, 400, { error: 'invalid body' })
+            if (body.workspace !== undefined && typeof body.workspace !== 'string') {
+              return sendJson(res, 400, { error: 'invalid workspace' })
+            }
+            if (!isRecord(body.routing)) return sendJson(res, 400, { error: 'invalid routing' })
+
+            const workspace = body.workspace || ''
+            const routing = {}
+            // 默认分工仍须提供五类，工作区提交的条目替换该工作区的覆盖
+            for (const key of ROUTE_KEYS) {
+              if (workspace && !Object.hasOwn(body.routing, key)) continue
+              const row = body.routing[key]
+              if (!isRoute(row)) return sendJson(res, 400, { error: `missing route: ${key}` })
+              routing[key] = { provider: row.provider.slice(0, 120), model: row.model.slice(0, 120) }
+            }
+
+            const raw = readJson(CONFIG_PATH, {}) || {}
+            const current = readConfig(raw)
+            const next = raw.version === 2 ? raw : { version: 2 }
+            if (!isRecord(next.default)) next.default = { ...current.routing, balances: current.balances }
+            next.workspaces = Object.assign(
+              Object.create(null),
+              isRecord(next.workspaces) ? next.workspaces : {},
+            )
+
+            let balances = current.balances
+            if (workspace) {
+              const key = workspaceKey(workspace)
+              let previousKey = Object.hasOwn(next.workspaces, workspace) ? workspace : undefined
+              for (const saved of Object.keys(next.workspaces)) {
+                if (workspaceKey(saved) !== key) continue
+                previousKey ??= saved
+                delete next.workspaces[saved]
+              }
+              balances = current.workspaces.get(previousKey)?.balances || {}
+            }
+            if (isRecord(body.balances)) {
+              balances = Object.create(null)
+              for (const [key, value] of Object.entries(body.balances)) {
+                const num = Number(value)
+                if (Number.isFinite(num)) balances[key] = num
+              }
+            }
 
             if (workspace) {
               next.workspaces[workspace] = { ...routing, balances }
@@ -535,14 +714,15 @@ export function apply(ctx, config = {}) {
               next.default = { ...routing, balances }
             }
             writeConfig(next)
-            if (!workspace && refreshPrompt) {
+
+            if (refreshPrompt) {
               try {
                 refreshPrompt()
               } catch {
                 // 提示段同步失败时仍返回实际的保存结果
               }
             }
-            return sendJson(res, 200, { ok: true, workspace, routing, balances })
+            return sendJson(res, 200, { ok: true, ...resolveRouting(readConfig(next), workspace) })
           } catch (err) {
             return sendJson(res, 500, { error: String(err && err.message ? err.message : err) })
           }
