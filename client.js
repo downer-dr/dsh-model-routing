@@ -6,6 +6,28 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const { useEffect, useRef, useState } = React
 
+    // 原生下拉的选项由浏览器自己画：底色跟系统/页面配色走，文字却继承主题色。
+    // 主题跟着系统变，所以每次渲染时现算一次，深色/浅色各给一套可读的颜色。
+    function isDarkTheme() {
+      try {
+        const bg = getComputedStyle(document.body).backgroundColor
+        const parts = bg.match(/[0-9]+/g)
+        if (!parts || parts.length < 3) return true
+        const r = Number(parts[0])
+        const g = Number(parts[1])
+        const b = Number(parts[2])
+        return (r * 299 + g * 587 + b * 114) / 1000 < 128
+      } catch {
+        return true
+      }
+    }
+
+    function optionStyle() {
+      return isDarkTheme()
+        ? { color: '#f2f2f2', background: '#1f1f1f' }
+        : { color: '#1b1b1b', background: '#ffffff' }
+    }
+
     const BASE = '/dsh-model-routing'
     const PANEL = 'model-routing'
     const LABEL = '模型分工'
